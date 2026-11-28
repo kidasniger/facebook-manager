@@ -20,6 +20,7 @@ _CLE_STAT = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 LIMITE_AVIS = 500
 LIMITE_MESSAGE = 300
 LIMITE_POST = 100
+LIMITE_POST_TEXTE = 200
 LIMITE_ERREUR = 160
 STATUTS_FILE = ("published", "scheduled", "replied", "done", "error")
 
@@ -60,6 +61,11 @@ def chemin_stats(uid, page_id, jour):
 def chemin_quota(uid, page_id, jour):
     _verifier(uid, page_id)
     return f"users/{uid}/quota/{page_id}__{_jour(jour)}"
+
+
+def chemin_posts(uid, page_id, post_id):
+    _verifier(uid, page_id)
+    return f"users/{uid}/posts/{page_id}__{_element(post_id)}"
 
 
 def chemin_file(uid, element_id):
@@ -154,6 +160,36 @@ def champs_stats(page_id, jour, valeurs):
         if _CLE_STAT.match(str(cle)) and isinstance(valeur, (int, float)) and not isinstance(valeur, bool):
             propres[str(cle)] = valeur
     return {"pageId": str(page_id), "jour": _jour(jour), "valeurs": propres}
+
+
+def _nombre(valeur):
+    try:
+        return max(0, int(valeur))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _total(bloc):
+    """Total d'un bloc Facebook {"summary": {"total_count": n}}."""
+    resume = bloc.get("summary") if isinstance(bloc, dict) else None
+    return _nombre(resume.get("total_count")) if isinstance(resume, dict) else 0
+
+
+def champs_post(page_id, post):
+    """Publication Facebook -> champs posts : texte tronqué et compteurs, rien d'autre."""
+    p = post if isinstance(post, dict) else {}
+    partages = p.get("shares")
+    champs = {
+        "pageId": str(page_id),
+        "texte": tronquer(p.get("message") or p.get("story"), LIMITE_POST_TEXTE),
+        "reactions": _total(p.get("reactions")),
+        "commentaires": _total(p.get("comments")),
+        "partages": _nombre(partages.get("count")) if isinstance(partages, dict) else 0,
+    }
+    quand = horodatage(p.get("created_time"))
+    if quand:
+        champs["ts"] = quand
+    return champs
 
 
 def champs_quota(page_id, jour, utilise, limite):
