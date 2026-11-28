@@ -127,7 +127,9 @@ class TestLogs(unittest.TestCase):
         self.assertIn("Multi-Pages", texte)              # le test capture bien quelque chose
         self.assert_propre(texte + repr(res))
         self.assertEqual(self.reponses, [JETON])         # la réponse est bien partie
-        self.assertEqual(len(self.http), 1)              # la file a bien publié
+        lectures = [u for u in self.http if "/posts?" in u]
+        self.assertEqual(len(lectures), 1)               # publications lues pour le fil de l'appli
+        self.assertEqual(len(self.http) - len(lectures), 1)   # la file a bien publié
 
     def test_exception_avec_donnees(self):
         self.fb_erreur = RuntimeError(COMMENTAIRE + " " + JETON + " " + PAGE)

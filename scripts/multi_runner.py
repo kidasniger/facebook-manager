@@ -20,6 +20,7 @@ import pages_file as pf
 import pages_registry as pr
 import pages_schema as sc
 import pages_tokens as pt
+import posts_page as pgp
 
 RETARD_SECONDES = 300   # délai avant de retenter une demande en échec temporaire ou refusée
 INTERVALLE_BASE = 120   # secondes entre deux cycles ; sert à calculer le ralentissement du budget
@@ -33,6 +34,13 @@ def _http_silencieux(gm, url, data):
     poubelle = mp._Poubelle()
     with contextlib.redirect_stdout(poubelle), contextlib.redirect_stderr(poubelle):
         return gm.http(url, data)
+
+
+def _http_lecture(gm, url):
+    """Lecture Facebook (GET), sortie jetée : dépôt public, aucune adresse dans les logs."""
+    poubelle = mp._Poubelle()
+    with contextlib.redirect_stdout(poubelle), contextlib.redirect_stderr(poubelle):
+        return gm.http(url)
 
 
 class Runner:
@@ -55,6 +63,7 @@ class Runner:
         self.cumuls = {}     # Page -> compteurs cumulés du jour UTC pour les stats
         self.masques = set()  # identifiants déjà masqués dans les logs Actions
         self.dry_pages = set()  # Pages en mode test (profil dryRun) : aucune publication ni réponse réelle
+        self.posts_planning = pgp.Planning()
         self.faits = {}      # (uid, élément) -> (chemin, champs, supprimer) : publié, résultat pas encore écrit
 
     def _quota(self, cle):
@@ -223,6 +232,27 @@ class Runner:
             del self.faits[cle_el]                          # résultat écrit : plus rien à retenir
         return bilan
 
+    def lire_posts(self, gm, contextes):
+        """Publications récentes de chaque Page active (fil et stats de l'appli), au plus toutes les 6 h
+        par Page. Compteurs seulement ; une lecture en échec n'est pas retentée avant l'intervalle."""
+        bilan = {"pages": 0, "documents": 0, "echecs": 0}
+        if self.sync is None:
+            return bilan
+        maintenant = self._now()
+        for ctx in contextes:
+            cle = (ctx.uid, ctx.page_id)
+            jeton = self.jetons.get(cle)
+            if not jeton or not self.posts_planning.due(cle, maintenant):
+                continue
+            self.posts_planning.marquer(cle, maintenant)
+            ok, posts = pgp.lire_posts(lambda url: _http_lecture(gm, url), gm.GRAPH, jeton, ctx.page_id)
+            if not ok:
+                bilan["echecs"] += 1
+                continue
+            bilan["pages"] += 1
+            bilan["documents"] += pgp.mettre_en_file(self.sync, ctx.uid, ctx.page_id, posts)
+        return bilan
+
     def ecrire_donnees(self, contextes, bilans):
         """Stats du jour (cumul) et quota IA du jour, par Page, via la synchro. Compteurs seulement."""
         if self.sync is None:
@@ -263,6 +293,7 @@ class Runner:
         fichier = self.traiter_file(gm)
         bilans = mp.executer_cycle(gm, contextes, cfg, self.etats,
                                    sauver=lambda message, chemins: True, maintenant=self._now)
+        posts = self.lire_posts(gm, contextes)
         self.ecrire_donnees(contextes, bilans)
         self._ralentir()
         r = self.registre.resume()
@@ -271,4 +302,5 @@ class Runner:
               f"({demandes['connectees']} connectée(s), {demandes['deconnectees']} déconnectée(s), "
               f"{demandes['erreurs']} en erreur) ; {sans_jeton} sans jeton ; "
               f"Firestore {r['lectures']} lecture(s), {r['ecritures']} écriture(s).", flush=True)
-        return {"statut": "ok", "demandes": demandes, "sans_jeton": sans_jeton, "file": fichier, "bilans": bilans}
+        return {"statut": "ok", "demandes": demandes, "sans_jeton": sans_jeton, "file": fichier, "posts": posts,
+                "bilans": bilans}
