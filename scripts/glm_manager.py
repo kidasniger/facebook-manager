@@ -537,6 +537,12 @@ def gerer_reponses(cfg, state, posts, sauver=None):
     if pending and not DRY:
         comment_store.save_ledger(state.get("comment_ledger", []), P("inbox", "commentaires-traites.json"))
         jsave(P("glm", "etat.json"), state)
+    # Automatisations ciblées par publication : déclencheur public puis suivi conversationnel.
+    automations = [a for a in cfg.get("automatisations_publications", [])
+                   if isinstance(a, dict) and a.get("actif", True) and a.get("post_id") and a.get("mot")]
+    state.setdefault("conversations_auto", [])
+    def _norm_auto(v):
+        return unicodedata.normalize("NFKC", str(v or "")).casefold().strip()
     # Aucun plafond artificiel : traiter tous les nouveaux commentaires détectés
     # pendant cette passe. Seules les protections anti-doublons et anti-boucle (messages de la Page) restent actives.
     intro, faits = identite_reponses(PROFIL)
@@ -567,6 +573,59 @@ def gerer_reponses(cfg, state, posts, sauver=None):
         reverse=True,
     )
     for post, c in paires:
+        texte = (c.get("message") or "").strip()
+        post_id = str(post.get("id") or "")
+        auteur_id = str((c.get("from") or {}).get("id") or "")
+        root_id = str(c.get("root_id") or c.get("id") or "")
+        auto = next((a for a in automations if str(a.get("post_id")) == post_id
+                     and _norm_auto(a.get("mot')) in _norm_auto(texte)), None)
+        contexte = next((x for x in state["conversations_auto"]
+                         if str(x.get("post_id")) == post_id and str(x.get("user_id")) == auteur_id
+                         and str(x.get("root_id")) == root_id), None)
+        if auto and not contexte and not comment_store.is_handled(state.get("comment_ledger", []), c.get("id")):
+            rep = str(auto.get("message") or "").strip()
+            if rep:
+                target = comment_store.reply_target(c)
+                date_claim = NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+                comment_store.record(state.setdefault("comment_ledger", []), c["id"], "processing",
+                                    date=date_claim, source="auto-publication")
+                comment_store.save_ledger(state["comment_ledger"], P("inbox", "commentaires-traites.json"))
+                jsave(P("glm", "etat.json"), state)
+                st, res = fb_reply(target, rep)
+                if st == 200 and res.get("id"):
+                    delivery = res.get("_delivery", "unverified")
+                    entry = {"comment_id": str(c["id"]), "parent_id": str(c.get("parent_id") or post_id),
+                             "thread_id": str(target), "reply_id": str(res["id"]), "message": rep,
+                             "delivery": delivery, "date": date_claim}
+                    jsave(P("posts", "replies.json"), jload(P("posts", "replies.json"), []) +
+                          [{**entry, "status": "replied" if delivery == "visible" else "pending_verification",
+                            "auteur": "auto-publication"}])
+                    if delivery == "visible":
+                        comment_store.record(state["comment_ledger"], c["id"], "replied",
+                                            reply_id=res["id"], delivery=delivery, date=date_claim,
+                                            source="auto-publication")
+                        state["conversations_auto"].append({"post_id": post_id, "user_id": auteur_id,
+                            "root_id": root_id, "trigger_comment_id": str(c["id"]),
+                            "mot": str(auto.get("mot")), "date": date_claim})
+                        comment_store.save_ledger(state["comment_ledger"], P("inbox", "commentaires-traites.json"))
+                        envoyees.append((texte, rep))
+                        log(f"Auto-réponse ciblée confirmée : post={post_id} commentaire={c['id']}")
+                    else:
+                        state.setdefault("pending_verification", []).append(entry)
+                        log(f"Auto-réponse ciblée en attente de vérification : post={post_id} commentaire={c['id']}")
+                    jsave(P("glm", "etat.json"), state)
+                else:
+                    comment_store.record(state["comment_ledger"], c["id"], "error",
+                        date=date_claim, reason=str(res)[:300], source="auto-publication")
+                    comment_store.save_ledger(state["comment_ledger"], P("inbox", "commentaires-traites.json"))
+                    jsave(P("glm", "etat.json"), state)
+                    erreurs.append(f"Échec auto-réponse ciblée (HTTP {st}) pour commentaire {c.get('id')}")
+                continue
+        # Si le commentaire poursuit un fil où le message prédéfini a déjà été envoyé,
+        # il reste au moteur GLM conversationnel, sans renvoi du message automatique.
+        if contexte:
+            cr = dict(cr)
+            cr["actif"] = True
         verdict, raison = pre_filtre(c, post["id"], state, cr)
         texte = (c.get("message") or "").strip()
         if verdict == "ignorer":
