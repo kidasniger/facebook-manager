@@ -31,7 +31,8 @@ PUSH_CACHE_SECONDES = 60  # publier le cache de commentaires au moins chaque min
 PAGE_INFO_SECONDES = 600
 # Messenger : un appel de liste toutes les MESSAGES_SECONDES (doublé si quota >= 50 %, suspendu >= 75 %).
 MESSAGES_SECONDES = max(30, int(os.environ.get("MESSAGES_SECONDES") or 120))
-PUSH_MESSAGES_SECONDES = 60  # publier les changements Messenger sans attendre la fin de session\nPROGRAMMES_META_SECONDES = 600
+PUSH_MESSAGES_SECONDES = 60  # publier les changements Messenger sans attendre la fin de session
+PROGRAMMES_META_SECONDES = 600
 FILE_ATTENTE_ACTIVE = True
 DRY = gm.DRY
 DEBUT = time.time()
