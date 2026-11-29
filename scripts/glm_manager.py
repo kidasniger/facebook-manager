@@ -582,7 +582,8 @@ def gerer_reponses(cfg, state, posts, sauver=None):
         contexte = next((x for x in state["conversations_auto"]
                          if str(x.get("post_id")) == post_id and str(x.get("user_id")) == auteur_id
                          and str(x.get("root_id")) == root_id), None)
-        if auto and not contexte and not comment_store.is_handled(state.get("comment_ledger", []), c.get("id")):
+        ledger_seen = any(str(x.get("comment_id")) == str(c.get("id")) for x in state.get("comment_ledger", []))
+        if auto and not contexte and not ledger_seen:
             rep = str(auto.get("message") or "").strip()
             if rep:
                 target = comment_store.reply_target(c)
