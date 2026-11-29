@@ -601,8 +601,7 @@ def gerer_reponses(cfg, state, posts, sauver=None):
                     jsave(P("posts", "replies.json"), jload(P("posts", "replies.json"), []) +
                           [{**entry, "status": "replied" if delivery == "visible" else "pending_verification",
                             "auteur": "auto-publication"}])
-                    if delivery == "visible":
-                        comment_store.record(state["comment_ledger"], c["id"], "replied",
+                    state["conversations_auto"].append({"post_id": post_id, "user_id": auteur_id,\n                        "root_id": root_id, "trigger_comment_id": str(c["id"]),\n                        "mot": str(auto.get("mot")), "date": date_claim})\n                    if delivery == "visible":\n                        comment_store.record(state["comment_ledger"], c["id"], "replied",
                                             reply_id=res["id"], delivery=delivery, date=date_claim,
                                             source="auto-publication")
                         state["conversations_auto"].append({"post_id": post_id, "user_id": auteur_id,
