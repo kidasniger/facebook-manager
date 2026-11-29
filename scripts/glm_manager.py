@@ -578,7 +578,7 @@ def gerer_reponses(cfg, state, posts, sauver=None):
         auteur_id = str((c.get("from") or {}).get("id") or "")
         root_id = str(c.get("root_id") or c.get("id") or "")
         auto = next((a for a in automations if str(a.get("post_id")) == post_id
-                     and _norm_auto(a.get("mot')) in _norm_auto(texte)), None)
+                     and _norm_auto(a.get("mot")) in _norm_auto(texte)), None)
         contexte = next((x for x in state["conversations_auto"]
                          if str(x.get("post_id")) == post_id and str(x.get("user_id")) == auteur_id
                          and str(x.get("root_id")) == root_id), None)
