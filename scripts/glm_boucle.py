@@ -380,6 +380,7 @@ def main():
         file_attente.recuperer_interrompus(gm, enregistrer)
     stats_a_jour = taches_periodiques.statistiques_a_jour(gm, STATS_HEURES)
     derniere_stats = time.time() if stats_a_jour else 0.0
+    derniere_programmations_meta = 0.0
     session_sante = {
         "debut": dt.datetime.fromtimestamp(DEBUT, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "duree_min": DUREE // 60,
@@ -449,6 +450,16 @@ def main():
             elif gm.erreurs:
                 # Persister les succès éventuels et les éléments humains même si un autre commentaire a échoué.
                 enregistrer("GLM : état partiel des commentaires")
+            # Synchroniser les publications planifiées de Meta Business Suite vers le cache partagé.
+            if (not DRY and gm.USAGE["pct"] < 75 and
+                    time.time() - derniere_programmations_meta >= PROGRAMMES_META_SECONDES):
+                derniere_programmations_meta = time.time()
+                try:
+                    if programmations_meta.actualiser(gm):
+                        enregistrer("Synchronisation programmations Meta", ["inbox/programmations_meta.json"])
+                        print("Programmations Meta : cache synchronisé.", flush=True)
+                except Exception as exc:
+                    print(f"Programmations Meta : synchronisation échouée ({type(exc).__name__}) : {str(exc)[:200]}", flush=True)
             cache_app.actualiser(posts)
             cache_app.pousser()
             try:
