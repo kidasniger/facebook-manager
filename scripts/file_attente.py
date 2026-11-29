@@ -255,6 +255,21 @@ def traiter(gm, sauver, dry=False, maxi=MAX_PAR_CYCLE, pause=PAUSE_ENTRE_ENVOIS)
             item.pop("claimed_at", None)
             item.update(resultat)
             item["traite_le"] = _maintenant()
+            auto = item.get("automatisation_publication")
+            post_id = resultat.get("post_id")
+            if resultat.get("status") in ("published", "scheduled") and post_id and isinstance(auto, dict) and auto.get("actif"):
+                mot, message = str(auto.get("mot") or "").strip(), str(auto.get("message") or "").strip()
+                if mot and message:
+                    cfg_path = gm.P("glm", "config.json")
+                    cfg = gm.jload(cfg_path, {})
+                    rules = cfg.setdefault("automatisations_publications", [])
+                    if not any(str(r.get("post_id")) == str(post_id) for r in rules if isinstance(r, dict)):
+                        rules.append({"actif": True, "post_id": str(post_id), "mot": mot, "message": message})
+                        gm.jsave(cfg_path, cfg)
+                        if sauver("Automatisation ciblée liée au post Facebook", ["glm/config.json"]):
+                            gm.log(f"Automatisation ciblée enregistrée pour post {post_id}.")
+                        else:
+                            gm.log(f"ALERTE : post {post_id} publié, mais sauvegarde de la règle impossible.")
             gm.jsave(absolu, data)
             sauver(f"File d'attente : {chemin.split('/')[-1]} -> {resultat['status']}", [chemin])
             gm.log(f"File d'attente {chemin} : {resultat['status']}"
