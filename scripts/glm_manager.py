@@ -605,8 +605,8 @@ def gerer_reponses(cfg, state, posts, sauver=None):
                         "root_id": root_id, "trigger_comment_id": str(c["id"]),
                         "mot": str(auto.get("mot")), "date": date_claim})
                     if delivery == "visible":
-                            "root_id": root_id, "trigger_comment_id": str(c["id"]),
-                            "mot": str(auto.get("mot")), "date": date_claim})
+                        comment_store.record(state["comment_ledger"], c["id"], "replied",
+                            reply_id=res["id"], delivery=delivery, date=date_claim, source="auto-publication")
                         comment_store.save_ledger(state["comment_ledger"], P("inbox", "commentaires-traites.json"))
                         envoyees.append((texte, rep))
                         log(f"Auto-réponse ciblée confirmée : post={post_id} commentaire={c['id']}")
