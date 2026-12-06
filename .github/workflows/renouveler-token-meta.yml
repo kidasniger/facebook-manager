@@ -18,7 +18,7 @@ jobs:
           FB_APP_ID: ${{ secrets.FB_APP_ID }}
           FB_APP_SECRET: ${{ secrets.FB_APP_SECRET }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
           GH_REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
@@ -132,5 +132,5 @@ jobs:
       - name: Supprimer le token utilisateur temporaire
         if: success()
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
         run: gh secret delete FB_USER_TOKEN --repo "${{ github.repository }}"
