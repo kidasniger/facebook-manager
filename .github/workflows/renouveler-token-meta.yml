@@ -1,0 +1,136 @@
+name: Renouveler le token Facebook de la page
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  renew-page-token:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Échanger le token utilisateur et renouveler le token de page
+        env:
+          FB_USER_TOKEN: ${{ secrets.FB_USER_TOKEN }}
+          FB_APP_ID: ${{ secrets.FB_APP_ID }}
+          FB_APP_SECRET: ${{ secrets.FB_APP_SECRET }}
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, sys, urllib.parse, urllib.request, urllib.error, subprocess
+
+          VERSION = "v26.0"
+          BASE = f"https://graph.facebook.com/{VERSION}"
+          user_token = os.environ.get("FB_USER_TOKEN", "")
+          app_id = os.environ.get("FB_APP_ID", "")
+          app_secret = os.environ.get("FB_APP_SECRET", "")
+          page_id = os.environ.get("FB_PAGE_ID", "")
+          repo = os.environ.get("GH_REPOSITORY", "")
+          required = {
+              "FB_USER_TOKEN": user_token,
+              "FB_APP_ID": app_id,
+              "FB_APP_SECRET": app_secret,
+              "FB_PAGE_ID": page_id,
+              "GH_TOKEN": os.environ.get("GH_TOKEN", ""),
+          }
+          missing = [k for k, v in required.items() if not v]
+          if missing:
+              print("Secrets ou variables manquants :", ", ".join(missing))
+              sys.exit(1)
+
+          def graph_get(path, params):
+              url = f"{BASE}/{path.lstrip('/')}?{urllib.parse.urlencode(params)}"
+              req = urllib.request.Request(url, headers={"User-Agent": "facebook-manager-token-renewal/1.0"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as response:
+                      return json.loads(response.read().decode("utf-8"))
+              except urllib.error.HTTPError as exc:
+                  try:
+                      payload = json.loads(exc.read().decode("utf-8"))
+                  except Exception:
+                      payload = {}
+                  error = payload.get("error", {}) if isinstance(payload, dict) else {}
+                  print("Meta API refusée : HTTP", exc.code,
+                        "| code", error.get("code", "?"),
+                        "| sous-code", error.get("error_subcode", "?"),
+                        "| type", error.get("type", "inconnu"))
+                  sys.exit(1)
+              except Exception as exc:
+                  print("Erreur réseau :", type(exc).__name__)
+                  sys.exit(1)
+
+          print("1/4 — Échange du token utilisateur contre un token prolongé…")
+          exchanged = graph_get("oauth/access_token", {
+              "grant_type": "fb_exchange_token",
+              "client_id": app_id,
+              "client_secret": app_secret,
+              "fb_exchange_token": user_token,
+          })
+          long_token = exchanged.get("access_token")
+          if not long_token:
+              print("Meta n'a pas retourné de token prolongé.")
+              sys.exit(1)
+          print("Token utilisateur prolongé obtenu. Durée annoncée (secondes) :",
+                exchanged.get("expires_in", "non communiquée"))
+
+          print("2/4 — Recherche de la page configurée…")
+          accounts = graph_get("me/accounts", {
+              "fields": "id,name,access_token,tasks",
+              "limit": "500",
+              "access_token": long_token,
+          })
+          pages = accounts.get("data", [])
+          page = next((p for p in pages if str(p.get("id")) == str(page_id)), None)
+          if not page or not page.get("access_token"):
+              print("Page FB_PAGE_ID introuvable dans les pages accessibles à ce compte.")
+              print("Pages retournées :", len(pages))
+              sys.exit(1)
+          page_token = page["access_token"]
+          print("Page trouvée :", page.get("name", "(nom non communiqué)"))
+          tasks = page.get("tasks") or []
+          print("Tâche CREATE_CONTENT :", "OUI" if "CREATE_CONTENT" in tasks else "NON")
+
+          print("3/4 — Vérification du nouveau token de page…")
+          debug = graph_get("debug_token", {
+              "input_token": page_token,
+              "access_token": f"{app_id}|{app_secret}",
+          })
+          data = debug.get("data", {})
+          if data.get("is_valid") is not True:
+              print("Le token de page retourné par Meta n'est pas valide.")
+              sys.exit(1)
+          if str(data.get("app_id", "")) != str(app_id):
+              print("Le token de page ne correspond pas à FB_APP_ID.")
+              sys.exit(1)
+          scopes = set(data.get("scopes") or [])
+          needed = {"pages_show_list", "pages_read_engagement", "pages_manage_engagement", "pages_manage_posts"}
+          absent = sorted(needed - scopes)
+          if absent:
+              print("Autorisations absentes :", ", ".join(absent))
+              print("Aucun secret GitHub n'a été remplacé.")
+              sys.exit(1)
+          print("Token valide ; application correspondante ; autorisations essentielles présentes.")
+          print("Expiration Meta (UNIX) :", data.get("expires_at", "non communiquée"))
+
+          print("4/4 — Mise à jour du secret FB_PAGE_TOKEN dans GitHub…")
+          subprocess.run(
+              ["gh", "secret", "set", "FB_PAGE_TOKEN", "--repo", repo],
+              input=page_token,
+              text=True,
+              check=True,
+              stdout=subprocess.DEVNULL,
+          )
+          print("FB_PAGE_TOKEN mis à jour avec succès.")
+          PY
+      - name: Supprimer le token utilisateur temporaire
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh secret delete FB_USER_TOKEN --repo "${{ github.repository }}"
